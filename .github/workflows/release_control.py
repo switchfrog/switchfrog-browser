@@ -382,9 +382,11 @@ def verify_provenance(manifest, sha, statement):
 
 
 def verify_registry(manifest, sha):
-    # A publish may have succeeded before npm exposes its tag or signed provenance.
-    for delay in (0, 2, 4, 8, 12, 16, 20, 24):
-        time.sleep(delay)
+    # npm can take several minutes to expose a new version and its provenance.
+    # Check immediately, then every 30 seconds for seven minutes of the 10-minute job.
+    for attempt in range(15):
+        if attempt:
+            time.sleep(30)
         metadata = registry_state(manifest)
         if not metadata:
             continue
