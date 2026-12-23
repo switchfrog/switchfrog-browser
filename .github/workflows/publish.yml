@@ -39,7 +39,7 @@ jobs:
         run: |
           test "$(npm --version)" = 11.21.3
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.github/workflows/release_control.py?ref=$GITHUB_SHA" > control.py
-          echo 'c1e27d0eeb14581aace1d4a0a4130e5841911f139ae65d430a998153f668e581  control.py' | sha256sum --check
+          echo '39f8167683e469a1fe8296b2cd7a9cafd92335a0341cbe345bcd56fd5cf5f51f  control.py' | sha256sum --check
       - name: Validate the release and install the archive offline
         env:
           GH_TOKEN: ${{ github.token }}
