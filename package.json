@@ -1,0 +1,63 @@
+{
+  "name": "@switchfrog/browser",
+  "version": "2.0.0",
+  "description": "Switchfrog Browser SDK loader and TypeScript declarations for detecting AI agents and automation in web sessions",
+  "author": "Switchfrog",
+  "license": "Apache-2.0",
+  "homepage": "https://docs.switchfrog.com/sdk/overview",
+  "keywords": [
+    "switchfrog",
+    "ai-agents",
+    "agent-detection",
+    "bot-detection",
+    "browser-sdk",
+    "session-verification",
+    "web-security",
+    "typescript"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./hosted": {
+      "types": "./dist/hosted.d.ts"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/hosted.d.ts"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/switchfrog/switchfrog-browser.git"
+  },
+  "bugs": {
+    "url": "https://github.com/switchfrog/switchfrog-browser/issues"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc6 --noEmit",
+    "test": "vitest run",
+    "prepack": "node scripts/pack.ts",
+    "pack:release": "node scripts/pack.ts",
+    "manifest:write": "node scripts/pack.ts --write"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "terser": "5.51.4",
+    "tsdown": "0.23.10",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vitest": "5.1.2"
+  }
+}

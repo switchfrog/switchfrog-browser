@@ -1,0 +1,13 @@
+{
+  "name": "@switchfrog/browser",
+  "version": "2.0.0",
+  "files": {
+    "LICENSE": "8a4cc1fb4aede1361b701f1de240eb359120a5cedf6129e59b2b47fbf88ed6e5",
+    "README.md": "25f831889336ef2678dba3abd92133e4f50885af4c4dbfe79d85ca72603723d6",
+    "dist/hosted.d.ts": "0fdead57e87c24065a471682c4f1a9ed1f75a7e48da0726e7288af443c250a22",
+    "dist/index.d.ts": "28cbbab2f122437e3864e5e836dcd23375caf38b2d5411ebd32e41d16f47208c",
+    "dist/index.js": "e13d444ccc24d0056fe21b48b94e58ded9b5e91f06af2e6c70d186a5b7af7f66",
+    "package.json": "12b7db3b8b1ccbdb5e8c107ac7da31834671c4be34bf6d533aaeb794c09f242d"
+  },
+  "integrity": "sha512-hLb6KocCZVTN72HjwyRo2ksjIr3IavJkGfxtSIBA2+8glBUZtzrYO5kEGME3lARj7NaVwIYzCncgOIrbi5OkPA=="
+}
