@@ -1,4 +1,4 @@
-# Trusted public mirror controls. Only workflow maintainers may update this file.
+# Verify and release @switchfrog/browser from the protected source branch.
 # Runs from a clean directory, with no imports or scripts from the package checkout.
 import base64
 import hashlib
@@ -22,6 +22,7 @@ REGISTRY = "https://registry.npmjs.org"
 SLSA = "https://slsa.dev/provenance/v1"
 FILES = {"package.json", "README.md", "LICENSE", "dist/index.js", "dist/index.d.ts", "dist/hosted.d.ts"}
 RECEIPT = "release.json"
+RELEASE_AUTHOR = "github-actions[bot]"
 
 
 def require(condition, message):
@@ -41,12 +42,6 @@ def authorize(command, env, event):
     workflow = "release.yml" if releasing else "publish.yml"
     sha, ref = env["GITHUB_SHA"], env["GITHUB_REF"]
     actor, kind = env["GITHUB_ACTOR"], env["GITHUB_EVENT_NAME"]
-    sync, publisher = env["BROWSER_SYNC_ACTOR"], env["BROWSER_RELEASE_ACTOR"]
-    if command != "check" or env["RELEASES_ENABLED"] == "true":
-        require(
-            sync.endswith("[bot]") and publisher.endswith("[bot]") and sync != publisher,
-            "Expected distinct Apps",
-        )
     require(
         env["GITHUB_REPOSITORY"] == event["repository"]["full_name"] == REPO
         and event["repository"]["private"] is False
@@ -58,29 +53,22 @@ def authorize(command, env, event):
     )
     if command != "check":
         require(env["RELEASES_ENABLED"] == "true", "Releases disabled")
-    manual = kind == "workflow_dispatch"
-    if manual:
-        require(actor in env["BROWSER_RELEASE_MAINTAINERS"].split(","), "Unapproved dispatch")
+    maintainer = actor in env["BROWSER_RELEASE_MAINTAINERS"].split(",")
     if releasing:
         require(ref == "refs/heads/main", "Release only from main")
-        if manual:
-            require(event["inputs"]["expected_sha"] == sha, "Wrong approved SHA")
+        if env["RELEASES_ENABLED"] == "true":
+            require(env.get("GITHUB_REF_PROTECTED") == "true", "Release only from protected main")
+        if kind == "workflow_dispatch":
+            require(maintainer and event["inputs"]["expected_sha"] == sha, "Unapproved main dispatch")
         else:
-            require(
-                kind == "push" and actor == sync and actor.endswith("[bot]") and event["after"] == sha,
-                "Unexpected mirror push",
-            )
+            require(kind == "push" and event["after"] == sha, "Unexpected source push")
     else:
+        require(
+            kind == "workflow_dispatch" and (actor == RELEASE_AUTHOR or maintainer),
+            "Unapproved publish dispatch",
+        )
         require(ref.startswith("refs/tags/v"), "Publish only from version tags")
         version_key(ref.removeprefix("refs/tags/v"))
-        if not manual:
-            require(
-                kind == "release"
-                and event["action"] == "published"
-                and actor == publisher
-                and ref == "refs/tags/" + event["release"]["tag_name"],
-                "Unexpected release event",
-            )
 
 
 def gh(*args, body=None):
@@ -180,11 +168,11 @@ def released_archive(release, manifest, sha):
     tag = "v" + manifest["version"]
     require(
         release["tag_name"] == tag
-        and release["author"]["login"] == os.environ["BROWSER_RELEASE_ACTOR"]
+        and release["author"]["login"] == RELEASE_AUTHOR
         and release["immutable"]
         and not release["draft"]
         and not release["prerelease"],
-        "Expected an immutable, published release by the release App",
+        "Expected an immutable, published release by GitHub Actions",
     )
     target = api("git/ref/tags/" + tag)["object"]
     require(
@@ -265,9 +253,10 @@ def prepare_release(manifest, sha, directory, write, *, main_sha=None):
     body = notes[1].split("\n## ")[0].strip()
     if not write:
         return True
+    require(registry_state(manifest) is None, "Version already on npm. Do not recreate its release.")
     if existing:
         require(
-            existing["author"]["login"] == os.environ["BROWSER_RELEASE_ACTOR"]
+            existing["author"]["login"] == RELEASE_AUTHOR
             and not existing["prerelease"]
             and existing["target_commitish"] == sha
             and existing["body"].replace("\r\n", "\n") == body,
@@ -279,7 +268,7 @@ def prepare_release(manifest, sha, directory, write, *, main_sha=None):
         existing = api(
             "releases", "POST", tag_name=tag, target_commitish=sha, name=tag, body=body, draft=True
         )
-    require(existing["author"]["login"] == os.environ["BROWSER_RELEASE_ACTOR"], "Wrong release App")
+    require(existing["author"]["login"] == RELEASE_AUTHOR, "Wrong release author")
     assets = {archive.name: data, RECEIPT: receipt(manifest, sha)}
     for asset in existing["assets"]:
         name = asset["name"]
@@ -300,7 +289,7 @@ def prepare_release(manifest, sha, directory, write, *, main_sha=None):
     draft = api(f"releases/{release_id}")
     require(
         draft["draft"]
-        and draft["author"]["login"] == os.environ["BROWSER_RELEASE_ACTOR"]
+        and draft["author"]["login"] == RELEASE_AUTHOR
         and not draft["prerelease"]
         and draft["target_commitish"] == sha
         and draft["body"].replace("\r\n", "\n") == body
@@ -317,6 +306,20 @@ def prepare_release(manifest, sha, directory, write, *, main_sha=None):
     )
     api(f"releases/{release_id}", "PATCH", draft=False)
     released_archive(api(f"releases/{release_id}"), manifest, sha)
+    # GITHUB_TOKEN suppresses release events. Explicit dispatch runs publish.yml at this tag.
+    try:
+        gh(
+            "api",
+            f"repos/{REPO}/actions/workflows/publish.yml/dispatches",
+            "--method",
+            "POST",
+            "-f",
+            f"ref={tag}",
+        )
+    except subprocess.SubprocessError as error:
+        raise RuntimeError(
+            f"Check the publish runs for {tag}. If missing, dispatch publish.yml on that tag."
+        ) from error
     return True
 
 
@@ -369,7 +372,7 @@ def verify_provenance(manifest, sha, statement):
         == "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1"
         and predicate["runDetails"]["builder"]["id"]
         == "https://github.com/actions/runner/github-hosted"
-        and github["event_name"] in ("release", "workflow_dispatch")
+        and github["event_name"] == "workflow_dispatch"
         and github["repository_id"] == os.environ["GITHUB_REPOSITORY_ID"]
         and build["externalParameters"]["workflow"]
         == {"repository": URL, "ref": ref, "path": ".github/workflows/publish.yml"}
@@ -467,8 +470,6 @@ def main(command):
     tag = "v" + manifest["version"]
     require(os.environ["GITHUB_REF"] == "refs/tags/" + tag, "Manifest and tag disagree")
     release = api(f"releases/tags/{tag}")
-    if os.environ["GITHUB_EVENT_NAME"] == "release":
-        require(release["id"] == event["release"]["id"], "Wrong release ID")
     data = released_archive(release, manifest, sha)
     if command == "verify":
         verify_registry(manifest, sha)
