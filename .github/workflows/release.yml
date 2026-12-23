@@ -1,0 +1,119 @@
+# Only the sync App updates package files. The release App can create tags but cannot update main.
+name: Release browser SDK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Reviewed public main commit
+        required: true
+        type: string
+      resume_sha:
+        description: Optional existing tag commit for an interrupted release after a docs-only update
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-browser
+  queue: max
+  cancel-in-progress: false
+
+env:
+  BROWSER_SYNC_ACTOR: ${{ vars.BROWSER_SYNC_ACTOR }}
+  BROWSER_RELEASE_ACTOR: ${{ vars.BROWSER_RELEASE_ACTOR }}
+  BROWSER_RELEASE_MAINTAINERS: ${{ vars.BROWSER_RELEASE_MAINTAINERS }}
+  RELEASES_ENABLED: ${{ vars.RELEASES_ENABLED }}
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'switchfrog/switchfrog-browser' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && github.actor == vars.BROWSER_SYNC_ACTOR) ||
+       (github.event_name == 'workflow_dispatch' && github.sha == inputs.expected_sha &&
+        contains(format(',{0},', vars.BROWSER_RELEASE_MAINTAINERS), format(',{0},', github.actor))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.resume_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - name: Build and test a standalone checkout
+        run: |
+          test "$(npm --version)" = 11.21.3
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm typecheck
+          pnpm test
+          pnpm pack:release "$RUNNER_TEMP/archives"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: browser-${{ inputs.resume_sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/archives/switchfrog-browser-*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      pending: ${{ steps.check.outputs.pending }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/archives
+          merge-multiple: true
+      - &control
+        name: Verify the release helper from this workflow commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.github/workflows/release_control.py?ref=$GITHUB_SHA" > control.py
+          echo 'd038e0cbf178eb4000b75021f835a112849e84f217b47c8da64f87b755b3db82  control.py' | sha256sum --check
+      - id: check
+        name: Verify the tested archive and install offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I control.py check
+
+  release:
+    needs: [build, check]
+    if: vars.RELEASES_ENABLED == 'true' && needs.check.outputs.pending == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-release
+    steps:
+      - *download
+      - *control
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        id: release-app
+        with:
+          client-id: ${{ vars.BROWSER_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BROWSER_RELEASE_APP_PRIVATE_KEY }}
+          owner: switchfrog
+          repositories: switchfrog-browser
+          permission-contents: write
+      - name: Recheck the archive and publish the immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+        run: python3 -I control.py release

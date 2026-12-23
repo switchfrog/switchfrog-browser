@@ -1,0 +1,79 @@
+# Trusted publisher for @switchfrog/browser. Recovery dispatches target an existing release tag.
+name: Publish browser SDK
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-browser
+  queue: max
+  cancel-in-progress: false
+
+env:
+  BROWSER_SYNC_ACTOR: ${{ vars.BROWSER_SYNC_ACTOR }}
+  BROWSER_RELEASE_ACTOR: ${{ vars.BROWSER_RELEASE_ACTOR }}
+  BROWSER_RELEASE_MAINTAINERS: ${{ vars.BROWSER_RELEASE_MAINTAINERS }}
+  RELEASES_ENABLED: ${{ vars.RELEASES_ENABLED }}
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'switchfrog/switchfrog-browser' && github.event.repository.private == false &&
+      vars.RELEASES_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v2.') &&
+      ((github.event_name == 'release' && github.event.release.author.login == vars.BROWSER_RELEASE_ACTOR &&
+        github.actor == vars.BROWSER_RELEASE_ACTOR) ||
+       (github.event_name == 'workflow_dispatch' &&
+        contains(format(',{0},', vars.BROWSER_RELEASE_MAINTAINERS), format(',{0},', github.actor))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - &control
+        name: Verify the publishing helper from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(npm --version)" = 11.21.3
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.github/workflows/release_control.py?ref=$GITHUB_SHA" > control.py
+          echo 'd038e0cbf178eb4000b75021f835a112849e84f217b47c8da64f87b755b3db82  control.py' | sha256sum --check
+      - name: Validate the release and install the archive offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I control.py preflight
+
+  publish:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *node
+      - *control
+      - name: Recheck the release and publish its archive through OIDC
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I control.py publish
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *node
+      - *control
+      - name: Verify registry provenance, latest, signatures and a fresh install
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I control.py verify
